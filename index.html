@@ -60,8 +60,8 @@ footer{text-align:center;color:var(--mut);font-size:14px;padding:26px 16px 40px}
 <div class="row"><button class="btn-main" id="newBtn">🎲 Alamat Acak Baru</button><button class="btn-ghost" id="refreshBtn">⟳ Cek Inbox</button></div>
 
 <div class="panel" id="domain">
-<h3>🌐 Buat alamat dengan domain pilihan</h3>
-<p class="hint">Domain diambil langsung dari penyedia aktif (mail.tm + mail.gw) dan bisa berganti sewaktu-waktu. Klik domain, isi nama (atau kosongkan untuk acak), lalu buat. Jika satu domain diblokir situs tujuan, ganti domain lain.</p>
+<h3>🌐 Buat alamat dengan nama pilihan</h3>
+<p class="hint">Isi nama sendiri atau kosongkan untuk acak, lalu buat. Alamat berlaku ±1 jam. Jika alamat diblokir situs tujuan, buat alamat acak baru.</p>
 <div class="builder">
 <input id="customName" maxlength="30" placeholder="nama (opsional)" aria-label="Nama email sendiri"><span class="at">@</span>
 <select id="domainSelect" aria-label="Pilih domain"><option value="">Memuat domain…</option></select>
@@ -101,7 +101,7 @@ footer{text-align:center;color:var(--mut);font-size:14px;padding:26px 16px 40px}
 
 <section class="seo" id="faq"><h2>Pertanyaan Umum</h2>
 <details><summary>Apakah email sementara ini gratis?</summary><p>Ya, gratis dan tanpa daftar. Buka halaman, alamat langsung tersedia.</p></details>
-<details><summary>Domain apa saja yang tersedia?</summary><p>Domain aktif diambil langsung dari penyedia mail.tm dan mail.gw saat halaman dibuka, jadi daftarnya selalu mengikuti penyedia dan bisa berubah sewaktu-waktu.</p></details>
+<details><summary>Domain apa saja yang tersedia?</summary><p>Alamat dibuat langsung saat halaman dibuka lewat penyedia email sementara aktif, berlaku sekitar 1 jam.</p></details>
 <details><summary>Bisa punya banyak alamat sekaligus?</summary><p>Bisa. Setiap alamat yang dibuat tersimpan di browser ini dan bisa dibuka kembali dari daftar Alamat Saya, masing-masing dengan inbox sendiri.</p></details>
 <details><summary>Bisa untuk menerima kode OTP?</summary><p>Bisa, selama situs pengirim tidak memblokir domain email sementara. Jika OTP tidak masuk, buat alamat dengan domain lain lalu coba lagi.</p></details>
 <details><summary>Bisa mengirim email?</summary><p>Tidak. Layanan ini terima saja (receive-only) untuk mencegah penyalahgunaan spam.</p></details>
@@ -113,81 +113,27 @@ footer{text-align:center;color:var(--mut);font-size:14px;padding:26px 16px 40px}
 <footer><a href="privacy.html">Privasi</a>·<a href="terms.html">Syarat</a><br>temp-email.eu.cc — email sementara multi domain, terima saja, tanpa daftar.</footer>
 <script>
 "use strict";
-const PROVIDERS=[{name:"mail.tm",api:"https://api.mail.tm"},{name:"mail.gw",api:"https://api.mail.gw"}];
+const API="https://api.guerrillamail.com/ajax.php";
 const $=id=>document.getElementById(id);
-let domains=[];            // {domain, api, provider}
-let accounts=[];           // {api, address, pass}
-let active=null;           // akun aktif
-let token="", accountId="", currentMsg="", seenIds=new Set();
-try{accounts=JSON.parse(localStorage.getItem("tm_accounts")||"[]")}catch(e){accounts=[]}
-if(!accounts.length&&localStorage.getItem("tm_addr")){ // migrasi versi lama
-  accounts=[{api:localStorage.getItem("tm_api")||PROVIDERS[0].api,address:localStorage.getItem("tm_addr"),pass:localStorage.getItem("tm_pass")||""}];
-}
-let activeAddr=localStorage.getItem("tm_active")||(accounts[0]&&accounts[0].address)||"";
-function saveAccounts(){localStorage.setItem("tm_accounts",JSON.stringify(accounts));localStorage.setItem("tm_active",active?active.address:"")}
+let accounts=[];let active=null;let currentMsg="";let seenIds=new Set();
+try{accounts=JSON.parse(localStorage.getItem("gm_accounts")||"[]")}catch(e){accounts=[]}
+let activeAddr=localStorage.getItem("gm_active")||"";
+function saveAccounts(){localStorage.setItem("gm_accounts",JSON.stringify(accounts));localStorage.setItem("gm_active",active?active.address:"")}
 function setStatus(t,ok){$("status").innerHTML=ok?"<b>●</b> "+t:t}
 function rand(n){const c="abcdefghijklmnopqrstuvwxyz0123456789";let s="";const a=new Uint32Array(n);crypto.getRandomValues(a);for(const x of a)s+=c[x%c.length];return s}
-async function req(base,path,opt={}){const c=new AbortController();const t=setTimeout(()=>c.abort(),15000);try{const r=await fetch(base+path,{...opt,signal:c.signal,headers:{"Content-Type":"application/json",Accept:"application/json",...(opt.headers||{})}});if(!r.ok)throw new Error("HTTP "+r.status);return r.status===204?null:r.json()}finally{clearTimeout(t)}}
-
-async function loadDomains(){
-  const results=await Promise.allSettled(PROVIDERS.map(async p=>{
-    const d=await req(p.api,"/domains");
-    return (d["hydra:member"]||[]).filter(x=>x.isActive&&!x.isPrivate).map(x=>({domain:x.domain,api:p.api,provider:p.name}));
-  }));
-  const seen=new Set();domains=[];
-  for(const r of results){if(r.status!=="fulfilled")continue;for(const d of r.value){const k=d.api+"|"+d.domain;if(!seen.has(k)){seen.add(k);domains.push(d)}}}
-  domains.sort((a,b)=>a.domain.localeCompare(b.domain));
-  renderDomains();
-  if(!domains.length&&loadDomains.tries<5){loadDomains.tries=(loadDomains.tries||0)+1;setTimeout(loadDomains,4000)}
-  return domains;
-}
-function selectedDomain(){const v=$("domainSelect").value;return domains.find(d=>d.api+"|"+d.domain===v)||null}
-function renderDomains(){
-  const sel=$("domainSelect"),chips=$("domainChips");
-  sel.innerHTML="";chips.innerHTML="";
-  if(!domains.length){sel.innerHTML='<option value="">Domain tidak tersedia</option>';chips.innerHTML='<span class="hint">Penyedia email sedang lambat/down. Mencoba lagi otomatis…</span>';return}
-  for(const d of domains){
-    const o=document.createElement("option");o.value=d.api+"|"+d.domain;o.textContent=d.domain+"  ("+d.provider+")";sel.appendChild(o);
-    const c=document.createElement("button");c.type="button";c.className="dom";c.dataset.key=d.api+"|"+d.domain;
-    c.innerHTML="";c.appendChild(document.createTextNode("@"+d.domain+" "));
-    const s=document.createElement("small");s.textContent=d.provider;c.appendChild(s);
-    c.onclick=()=>{sel.value=c.dataset.key;markChips()};
-    chips.appendChild(c);
+async function api(params){const c=new AbortController();const t=setTimeout(()=>c.abort(),20000);try{const r=await fetch(API+"?"+new URLSearchParams(params),{signal:c.signal});if(!r.ok)throw new Error("HTTP "+r.status);return await r.json()}finally{clearTimeout(t)}}
+async function createAddress(name){
+  const d=await api({f:"get_email_address",lang:"en"});
+  let acc={address:d.email_addr,sid:d.sid_token};
+  if(name){
+    const local=name.toLowerCase().replace(/[^a-z0-9._-]/g,"").slice(0,30);
+    if(local){const d2=await api({f:"set_email_user",email_user:local,lang:"en",sid_token:acc.sid});if(d2.email_addr)acc.address=d2.email_addr;}
   }
-  sel.selectedIndex=Math.floor(Math.random()*domains.length);
-  $("domStat").textContent=domains.length+" domain aktif";
-  markChips();
+  accounts=accounts.filter(a=>a.address!==acc.address);accounts.unshift(acc);accounts=accounts.slice(0,10);
+  await activate(acc);return acc;
 }
-function markChips(){const v=$("domainSelect").value;document.querySelectorAll(".dom").forEach(c=>c.classList.toggle("sel",c.dataset.key===v))}
-$("domainSelect").onchange=markChips;
-$("shuffleBtn").onclick=()=>{if(!domains.length)return;$("domainSelect").selectedIndex=Math.floor(Math.random()*domains.length);markChips()};
-
-async function createOn(entry,name){
-  let local=(name||("user"+rand(10))).toLowerCase().replace(/[^a-z0-9._-]/g,"").replace(/^[._-]+|[._-]+$/g,"").slice(0,30);
-  if(!local)local="user"+rand(10);
-  let lastErr;
-  for(let i=0;i<4;i++){
-    const address=(i===0?local:local+rand(4))+"@"+entry.domain, password=rand(20)+"A1!";
-    try{
-      await req(entry.api,"/accounts",{method:"POST",body:JSON.stringify({address,password})});
-      const acc={api:entry.api,address,pass:password};
-      accounts=accounts.filter(a=>a.address!==address);accounts.unshift(acc);
-      await activate(acc);return acc;
-    }catch(e){lastErr=e;if(e.message!=="HTTP 422")throw e} // 422 = nama sudah dipakai, coba suffix acak
-  }
-  throw lastErr||new Error("gagal");
-}
-async function createRandom(name){
-  if(!domains.length)await loadDomains();
-  if(!domains.length)throw new Error("domain kosong");
-  const shuffled=[...domains].sort(()=>Math.random()-.5);
-  let lastErr;
-  for(const entry of shuffled.slice(0,6)){try{return await createOn(entry,name)}catch(e){lastErr=e}}
-  throw lastErr||new Error("gagal");
-}
-async function login(acc){const t=await req(acc.api,"/token",{method:"POST",body:JSON.stringify({address:acc.address,password:acc.pass})});token=t.token;accountId=t.id||""}
 async function activate(acc){
-  await login(acc);active=acc;saveAccounts();seenIds.clear();
+  active=acc;saveAccounts();seenIds.clear();
   $("address").value=acc.address;
   $("reader").classList.remove("open");$("otpBox").classList.remove("open");
   renderAccounts();setStatus("Alamat aktif — inbox diperbarui otomatis tiap 10 detik.",true);
@@ -200,92 +146,75 @@ function renderAccounts(){
   for(const acc of accounts){
     const div=document.createElement("div");div.className="acct"+(active&&acc.address===active.address?" active":"");
     const a=document.createElement("span");a.className="a";a.textContent=acc.address;div.appendChild(a);
-    const prov=PROVIDERS.find(p=>p.api===acc.api);
-    const tag=document.createElement("span");tag.className="tag";tag.textContent=prov?prov.name:"temp";div.appendChild(tag);
     if(active&&acc.address===active.address){const t=document.createElement("span");t.className="tag";t.textContent="aktif";div.appendChild(t)}
     const sp=document.createElement("span");sp.className="sp";
-    const open=document.createElement("button");open.className="btn-ghost";open.textContent="Buka";
-    open.onclick=async()=>{try{await activate(acc)}catch(e){setStatus("Alamat ini sudah kedaluwarsa. Hapus lalu buat baru.")}};
-    const copy=document.createElement("button");copy.className="btn-ghost";copy.textContent="Salin";
-    copy.onclick=e=>copyText(acc.address,e.target);
-    const del=document.createElement("button");del.className="btn-danger";del.textContent="Hapus";
-    del.onclick=()=>deleteAccount(acc);
+    const open=document.createElement("button");open.className="btn-ghost";open.textContent="Buka";open.onclick=()=>activate(acc);
+    const copy=document.createElement("button");copy.className="btn-ghost";copy.textContent="Salin";copy.onclick=e=>copyText(acc.address,e.target);
+    const del=document.createElement("button");del.className="btn-danger";del.textContent="Hapus";del.onclick=()=>deleteAccount(acc);
     sp.append(open,copy,del);div.appendChild(sp);box.appendChild(div);
   }
 }
 async function deleteAccount(acc){
   if(!confirm("Hapus alamat "+acc.address+"?"))return;
-  try{const t=await req(acc.api,"/token",{method:"POST",body:JSON.stringify({address:acc.address,password:acc.pass})});
-      if(t.id)await req(acc.api,"/accounts/"+encodeURIComponent(t.id),{method:"DELETE",headers:{Authorization:"Bearer "+t.token}})}catch(e){}
   accounts=accounts.filter(a=>a.address!==acc.address);
-  if(active&&active.address===acc.address){active=null;token="";saveAccounts();renderAccounts();
-    if(accounts.length){try{await activate(accounts[0]);return}catch(e){}}
+  if(active&&active.address===acc.address){active=null;saveAccounts();renderAccounts();
+    if(accounts.length){await activate(accounts[0]);return}
     await newRandom();
   }else{saveAccounts();renderAccounts()}
 }
 async function loadInbox(manual){
-  if(!active||!token)return;
+  if(!active)return;
   try{
-    const d=await req(active.api,"/messages",{headers:{Authorization:"Bearer "+token}});
-    const msgs=d["hydra:member"]||[];
+    const d=await api({f:"check_email",seq:"0",sid_token:active.sid});
+    const msgs=(d.list||[]).slice().reverse();
     $("count").textContent=msgs.length;
     if(!msgs.length){$("list").innerHTML='<div class="empty"><div class="big">📭</div>Belum ada email masuk.<br>Inbox diperbarui otomatis tiap 10 detik.</div>';return}
     $("list").innerHTML="";
     for(const m of msgs){
-      const div=document.createElement("div");div.className="msg"+(m.seen?"":" unread");
-      const time=m.createdAt?new Date(m.createdAt).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"";
+      const div=document.createElement("div");div.className="msg"+(String(m.mail_read)==="0"?" unread":"");
       div.innerHTML='<span class="time"></span><div class="from"></div><div class="subj"></div><div class="prev"></div>';
-      div.querySelector(".time").textContent=time;
-      div.querySelector(".from").textContent=(m.from&&(m.from.name||m.from.address))||"Pengirim";
-      div.querySelector(".subj").textContent=m.subject||"(tanpa subjek)";
-      div.querySelector(".prev").textContent=m.intro||"";
-      div.onclick=()=>openMsg(m.id);
-      $("list").appendChild(div);
-      if(!seenIds.has(m.id)&&seenIds.size&&window.Notification&&Notification.permission==="granted")new Notification("Email baru masuk",{body:m.subject||""});
-      seenIds.add(m.id);
+      div.querySelector(".time").textContent=m.mail_date||"";
+      div.querySelector(".from").textContent=m.mail_from||"Pengirim";
+      div.querySelector(".subj").textContent=m.mail_subject||"(tanpa subjek)";
+      div.querySelector(".prev").textContent=(m.mail_excerpt||"").replace(/\s+/g," ");
+      div.onclick=()=>openMsg(m);
+      $("list").appendChild(div);seenIds.add(m.mail_id);
     }
     if(manual)setStatus("Inbox diperbarui — "+msgs.length+" email.",true);
-  }catch(e){
-    if(e.message==="HTTP 401"&&active){try{await login(active);return loadInbox(manual)}catch(_){}}
-    setStatus("Gagal memuat inbox, mencoba lagi otomatis…");
-  }
+  }catch(e){setStatus("Gagal memuat inbox, mencoba lagi otomatis…")}
 }
-async function openMsg(id){
-  try{
-    const m=await req(active.api,"/messages/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+token}});
-    currentMsg=id;
-    $("rSubj").textContent=m.subject||"(tanpa subjek)";
-    $("rMeta").textContent="Dari: "+((m.from&&(m.from.name?m.from.name+" <"+m.from.address+">":m.from.address))||"-")+(m.createdAt?" · "+new Date(m.createdAt).toLocaleString("id-ID"):"");
-    const text=m.text||stripHtml((m.html&&m.html[0])||"")||"(isi kosong)";
-    $("rBody").textContent=text;
-    const otp=text.match(/\b(\d{4,8})\b/);
-    if(otp){$("otpCode").textContent=otp[1];$("otpBox").classList.add("open")}else $("otpBox").classList.remove("open");
-    $("reader").classList.add("open");$("reader").scrollIntoView({behavior:"smooth",block:"nearest"});
-    loadInbox(false);
-  }catch(e){setStatus("Gagal membuka email.")}
+async function openMsg(m){
+  currentMsg=m.mail_id;
+  let body=m.mail_body||m.mail_excerpt||"";
+  try{const d=await api({f:"fetch_email",email_id:m.mail_id,sid_token:active.sid});if(d&&d.mail_body)body=d.mail_body}catch(e){}
+  $("rSubj").textContent=m.mail_subject||"(tanpa subjek)";
+  $("rMeta").textContent="Dari: "+(m.mail_from||"-")+(m.mail_date?" · "+m.mail_date:"");
+  const text=stripHtml(body)||"(isi kosong)";
+  $("rBody").textContent=text;
+  const otp=text.match(/\b(\d{4,8})\b/);
+  if(otp){$("otpCode").textContent=otp[1];$("otpBox").classList.add("open")}else $("otpBox").classList.remove("open");
+  $("reader").classList.add("open");$("reader").scrollIntoView({behavior:"smooth",block:"nearest"});
 }
 function stripHtml(h){const d=document.createElement("div");d.innerHTML=h;return d.textContent||""}
 async function copyText(t,btn){try{await navigator.clipboard.writeText(t)}catch(e){const i=document.createElement("input");i.value=t;document.body.appendChild(i);i.select();document.execCommand("copy");i.remove()}if(btn){const o=btn.textContent;btn.textContent="✓ Tersalin";setTimeout(()=>btn.textContent=o,1600)}}
 async function newRandom(name){
   setStatus("Membuat alamat baru…");
-  try{await createRandom(name)}
+  try{await createAddress(name)}
   catch(e){$("address").value=active?active.address:"Gagal membuat alamat";setStatus("Layanan sedang sibuk. Coba lagi sebentar lagi.")}
 }
 $("copyBtn").onclick=e=>{if(active)copyText(active.address,e.target)};
 $("otpCopy").onclick=e=>copyText($("otpCode").textContent,e.target);
 $("newBtn").onclick=()=>newRandom();
-$("customBtn").onclick=async()=>{
-  const entry=selectedDomain();if(!entry){setStatus("Domain belum termuat. Tunggu sebentar.");return}
-  setStatus("Membuat alamat @"+entry.domain+"…");
-  try{await createOn(entry,$("customName").value.trim()||undefined)}
-  catch(e){setStatus("Gagal membuat alamat di domain itu. Coba domain lain.")}
-};
+$("customBtn").onclick=()=>newRandom($("customName").value.trim()||undefined);
+$("shuffleBtn").onclick=()=>newRandom();
 $("refreshBtn").onclick=()=>loadInbox(true);$("refreshBtn2").onclick=()=>loadInbox(true);
 $("closeReader").onclick=()=>$("reader").classList.remove("open");
-$("deleteMsg").onclick=async()=>{if(!currentMsg||!active)return;try{await req(active.api,"/messages/"+encodeURIComponent(currentMsg),{method:"DELETE",headers:{Authorization:"Bearer "+token}});$("reader").classList.remove("open");loadInbox(true)}catch(e){setStatus("Gagal menghapus email.")}};
+$("deleteMsg").onclick=async()=>{if(!currentMsg||!active)return;try{await api({f:"del_email","email_ids[]":currentMsg,sid_token:active.sid});$("reader").classList.remove("open");loadInbox(true)}catch(e){setStatus("Gagal menghapus email.")}};
+$("domainSelect").innerHTML='<option value="">guerrillamailblock.com</option>';
+$("domainChips").innerHTML='<span class="hint">Domain aktif: @guerrillamailblock.com (juga bisa menerima di @sharklasers.com dengan nama yang sama).</span>';
+$("domStat").textContent="alamat ±1 jam";
 (async()=>{
   renderAccounts();
-  loadDomains().catch(()=>{});
   const start=accounts.find(a=>a.address===activeAddr)||accounts[0];
   if(start){try{await activate(start)}catch(e){await newRandom()}}
   else await newRandom();
