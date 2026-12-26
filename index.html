@@ -127,7 +127,7 @@ let activeAddr=localStorage.getItem("tm_active")||(accounts[0]&&accounts[0].addr
 function saveAccounts(){localStorage.setItem("tm_accounts",JSON.stringify(accounts));localStorage.setItem("tm_active",active?active.address:"")}
 function setStatus(t,ok){$("status").innerHTML=ok?"<b>●</b> "+t:t}
 function rand(n){const c="abcdefghijklmnopqrstuvwxyz0123456789";let s="";const a=new Uint32Array(n);crypto.getRandomValues(a);for(const x of a)s+=c[x%c.length];return s}
-async function req(base,path,opt={}){const r=await fetch(base+path,{...opt,headers:{"Content-Type":"application/json",Accept:"application/json",...(opt.headers||{})}});if(!r.ok)throw new Error("HTTP "+r.status);return r.status===204?null:r.json()}
+async function req(base,path,opt={}){const c=new AbortController();const t=setTimeout(()=>c.abort(),15000);try{const r=await fetch(base+path,{...opt,signal:c.signal,headers:{"Content-Type":"application/json",Accept:"application/json",...(opt.headers||{})}});if(!r.ok)throw new Error("HTTP "+r.status);return r.status===204?null:r.json()}finally{clearTimeout(t)}}
 
 async function loadDomains(){
   const results=await Promise.allSettled(PROVIDERS.map(async p=>{
@@ -138,13 +138,14 @@ async function loadDomains(){
   for(const r of results){if(r.status!=="fulfilled")continue;for(const d of r.value){const k=d.api+"|"+d.domain;if(!seen.has(k)){seen.add(k);domains.push(d)}}}
   domains.sort((a,b)=>a.domain.localeCompare(b.domain));
   renderDomains();
+  if(!domains.length&&loadDomains.tries<5){loadDomains.tries=(loadDomains.tries||0)+1;setTimeout(loadDomains,4000)}
   return domains;
 }
 function selectedDomain(){const v=$("domainSelect").value;return domains.find(d=>d.api+"|"+d.domain===v)||null}
 function renderDomains(){
   const sel=$("domainSelect"),chips=$("domainChips");
   sel.innerHTML="";chips.innerHTML="";
-  if(!domains.length){sel.innerHTML='<option value="">Domain tidak tersedia</option>';chips.innerHTML='<span class="hint">Gagal memuat domain. Muat ulang halaman.</span>';return}
+  if(!domains.length){sel.innerHTML='<option value="">Domain tidak tersedia</option>';chips.innerHTML='<span class="hint">Penyedia email sedang lambat/down. Mencoba lagi otomatis…</span>';return}
   for(const d of domains){
     const o=document.createElement("option");o.value=d.api+"|"+d.domain;o.textContent=d.domain+"  ("+d.provider+")";sel.appendChild(o);
     const c=document.createElement("button");c.type="button";c.className="dom";c.dataset.key=d.api+"|"+d.domain;
